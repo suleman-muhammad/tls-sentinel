@@ -1,0 +1,46 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging / build artifacts
+build/
+dist/
+*.egg-info/
+
+# Large network captures & generated datasets (Milestones 1 & 4)
+*.pcap
+*.pcapng
+*.cap
+*.parquet
+data/
+outputs/
+
+# PyTorch checkpoints & experiment runs (Milestone 2)
+*.pt
+*.pth
+*.ckpt
+runs/
+
+# Cryptographic private keys & secrets (Milestone 3)
+*.pem
+*.key
+.env
+
+# Editor & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+docs/
