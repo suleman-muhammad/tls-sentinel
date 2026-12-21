@@ -16,6 +16,8 @@ NextT = TypeVar("NextT")
 
 @dataclass(slots=True, frozen=True)
 class StageMetrics:
+    """Execution timing and item-count metrics recorded for a single pipeline component."""
+
     name: str
     items_in: int
     items_out: int
@@ -23,10 +25,12 @@ class StageMetrics:
 
     @property
     def elapsed_ms(self) -> float:
+        """Return total component execution time in milliseconds."""
         return self.elapsed_ns / 1_000_000.0
 
     @property
     def items_per_sec(self) -> float:
+        """Return component throughput in items per second."""
         if self.elapsed_ns <= 0:
             return 0.0
         basis = self.items_in if self.items_in > 0 else self.items_out
@@ -35,6 +39,8 @@ class StageMetrics:
 
 @dataclass(slots=True, frozen=True)
 class PipelineReport:
+    """Aggregated telemetry returned after a full pipeline execution."""
+
     source_metrics: StageMetrics
     stage_metrics: tuple[StageMetrics, ...]
     sink_metrics: StageMetrics
@@ -42,25 +48,31 @@ class PipelineReport:
 
     @property
     def total_elapsed_ms(self) -> float:
+        """Return end-to-end wall-clock execution time in milliseconds."""
         return self.total_elapsed_ns / 1_000_000.0
 
     @property
     def items_emitted_by_source(self) -> int:
+        """Return total items yielded by the pipeline source."""
         return self.source_metrics.items_out
 
     @property
     def items_consumed_by_sink(self) -> int:
+        """Return total items delivered to the terminal sink."""
         return self.sink_metrics.items_in
 
 
 @dataclass(slots=True)
 class _MetricsAccumulator:
+    """Mutable per-component counter used internally during pipeline execution."""
+
     name: str
     items_in: int = 0
     items_out: int = 0
     elapsed_ns: int = 0
 
     def freeze(self) -> StageMetrics:
+        """Convert accumulated counters into an immutable StageMetrics record."""
         return StageMetrics(
             name=self.name,
             items_in=self.items_in,
@@ -70,16 +82,19 @@ class _MetricsAccumulator:
 
 
 class Source(ABC, Generic[OutT]):
+    """Abstract stream origin yielding items lazily into downstream stages or a sink."""
+
     @property
     def name(self) -> str:
+        """Return display name of the source for pipeline telemetry."""
         return self.__class__.__name__
 
     @abstractmethod
     def read(self) -> Iterator[OutT]:
-        pass
+        """Yield items lazily from the underlying input resource."""
 
     def close(self) -> None:
-        pass
+        """Release any open input descriptors when pipeline execution finishes."""
 
     @overload
     def __or__(self, other: Stage[OutT, NextT]) -> BoundStream[NextT]: ...
@@ -91,6 +106,7 @@ class Source(ABC, Generic[OutT]):
     def __or__(self, other: Sink[OutT]) -> Pipeline: ...
 
     def __or__(self, other: Any) -> BoundStream[Any] | Pipeline:
+        """Bind this source to a downstream stage, stage chain, or terminal sink."""
         if isinstance(other, Stage):
             return BoundStream(self, (other,))
         if isinstance(other, StageChain):
@@ -103,15 +119,19 @@ class Source(ABC, Generic[OutT]):
 
 
 class Stage(ABC, Generic[InT, OutT]):
+    """Abstract filter transforming each input item into zero or more output items."""
+
     @property
     def name(self) -> str:
+        """Return display name of the stage for pipeline telemetry."""
         return self.__class__.__name__
 
     @abstractmethod
     def process(self, item: InT) -> Iterable[OutT]:
-        pass
+        """Transform a single upstream item and emit zero, one, or multiple output items."""
 
     def flush(self) -> Iterable[OutT]:
+        """Emit any buffered state remaining when the upstream stream reaches EOF."""
         return ()
 
     @overload
@@ -121,6 +141,7 @@ class Stage(ABC, Generic[InT, OutT]):
     def __or__(self, other: StageChain[OutT, NextT]) -> StageChain[InT, NextT]: ...
 
     def __or__(self, other: Any) -> StageChain[Any, Any]:
+        """Compose this stage with another stage or stage chain."""
         if isinstance(other, Stage):
             return StageChain((self, other))
         if isinstance(other, StageChain):
@@ -131,23 +152,28 @@ class Stage(ABC, Generic[InT, OutT]):
 
 
 class Sink(ABC, Generic[InT]):
+    """Abstract terminal consumer receiving the final output stream of a pipeline."""
+
     @property
     def name(self) -> str:
+        """Return display name of the sink for pipeline telemetry."""
         return self.__class__.__name__
 
     def open(self) -> None:
-        pass
+        """Initialize output handles or writers before consuming items."""
 
     @abstractmethod
     def consume(self, item: InT) -> None:
-        pass
+        """Write or process a single terminal item."""
 
     def close(self) -> None:
-        pass
+        """Flush buffers and release output resources upon completion or failure."""
 
 
 @dataclass(slots=True, frozen=True)
 class StageChain(Generic[InT, OutT]):
+    """Reusable ordered sequence of two or more composed filter stages."""
+
     stages: tuple[Stage[Any, Any], ...]
 
     def __post_init__(self) -> None:
@@ -161,6 +187,7 @@ class StageChain(Generic[InT, OutT]):
     def __or__(self, other: StageChain[OutT, NextT]) -> StageChain[InT, NextT]: ...
 
     def __or__(self, other: Any) -> StageChain[Any, Any]:
+        """Append another stage or stage chain to this chain."""
         if isinstance(other, Stage):
             return StageChain((*self.stages, other))
         if isinstance(other, StageChain):
@@ -172,6 +199,8 @@ class StageChain(Generic[InT, OutT]):
 
 @dataclass(slots=True, frozen=True)
 class BoundStream(Generic[OutT]):
+    """Intermediate composition of a source with zero or more stages awaiting a sink."""
+
     source: Source[Any]
     stages: tuple[Stage[Any, Any], ...]
 
@@ -185,6 +214,7 @@ class BoundStream(Generic[OutT]):
     def __or__(self, other: Sink[OutT]) -> Pipeline: ...
 
     def __or__(self, other: Any) -> BoundStream[Any] | Pipeline:
+        """Attach an additional stage, stage chain, or terminal sink to this bound stream."""
         if isinstance(other, Stage):
             return BoundStream(self.source, (*self.stages, other))
         if isinstance(other, StageChain):
@@ -197,6 +227,7 @@ class BoundStream(Generic[OutT]):
 
 
 def _instrument_source(source: Source[Any], acc: _MetricsAccumulator) -> Iterator[Any]:
+    """Wrap a source iterator to measure item count and exclusive read execution time."""
     t0 = time.perf_counter_ns()
     it = iter(source.read())
     acc.elapsed_ns += time.perf_counter_ns() - t0
@@ -218,6 +249,7 @@ def _instrument_stage(
     upstream: Iterable[Any],
     acc: _MetricsAccumulator,
 ) -> Iterator[Any]:
+    """Wrap a stage in a pull-based generator with cascading EOF flush and exclusive timing."""
     for item in upstream:
         acc.items_in += 1
         t0 = time.perf_counter_ns()
@@ -253,11 +285,14 @@ def _instrument_stage(
 
 @dataclass(slots=True, frozen=True)
 class Pipeline:
+    """Executable end-to-end streaming pipeline connecting a source, stages, and a sink."""
+
     source: Source[Any]
     stages: tuple[Stage[Any, Any], ...]
     sink: Sink[Any]
 
     def run(self) -> PipelineReport:
+        """Drive all items from source through stages and cascading flushes into the sink."""
         wall_start = time.perf_counter_ns()
         source_acc = _MetricsAccumulator(name=self.source.name)
         stage_accs = tuple(_MetricsAccumulator(name=stage.name) for stage in self.stages)
