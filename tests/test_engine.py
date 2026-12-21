@@ -11,6 +11,8 @@ from tests.helpers import ListSink, MemorySource
 
 
 class DoubleOddStage(Stage[int, int]):
+    """Filter stage that drops even integers and doubles odd integers."""
+
     def process(self, item: int) -> Iterable[int]:
         if item % 2 == 0:
             return ()
@@ -18,12 +20,16 @@ class DoubleOddStage(Stage[int, int]):
 
 
 class DuplicateStage(Stage[int, int]):
+    """Filter stage that expands each integer into `(item, item + 1)`."""
+
     def process(self, item: int) -> Iterable[int]:
         yield item
         yield item + 1
 
 
 class BatchSumStage(Stage[int, int]):
+    """Stateful stage that sums fixed-size batches and flushes trailing items on EOF."""
+
     def __init__(self, batch_size: int) -> None:
         self._batch_size = batch_size
         self._buffer: list[int] = []
@@ -45,6 +51,8 @@ class BatchSumStage(Stage[int, int]):
 
 
 class FailingStage(Stage[int, int]):
+    """Stage that raises a synthetic error mid-stream to verify cleanup."""
+
     def process(self, item: int) -> Iterable[int]:
         if item == 3:
             raise ValueError("synthetic stage failure")
@@ -52,6 +60,7 @@ class FailingStage(Stage[int, int]):
 
 
 def test_direct_source_to_sink_pipeline() -> None:
+    """Verify zero-stage `Source | Sink` composition, execution, and lifecycle hooks."""
     src = MemorySource([10, 20, 30])
     sink: ListSink[int] = ListSink()
 
@@ -67,6 +76,7 @@ def test_direct_source_to_sink_pipeline() -> None:
 
 
 def test_filtering_expansion_and_reusable_stage_chain() -> None:
+    """Verify filtering, multi-item expansion, reusable `StageChain`, and stage metrics."""
     src = MemorySource([1, 2, 3, 4, 5])
     sink: ListSink[int] = ListSink()
 
@@ -87,6 +97,7 @@ def test_filtering_expansion_and_reusable_stage_chain() -> None:
 
 
 def test_cascading_flush_propagates_through_downstream_stages() -> None:
+    """Verify items emitted by an upstream `flush()` pass through downstream stages."""
     src = MemorySource([1, 2, 3, 4, 5])
     sink: ListSink[int] = ListSink()
 
@@ -100,6 +111,7 @@ def test_cascading_flush_propagates_through_downstream_stages() -> None:
 
 
 def test_sink_and_source_close_on_stage_exception() -> None:
+    """Verify both sink and source close deterministically when a stage raises an exception."""
     src = MemorySource([1, 2, 3, 4])
     sink: ListSink[int] = ListSink()
 
@@ -112,6 +124,7 @@ def test_sink_and_source_close_on_stage_exception() -> None:
 
 
 def test_invalid_pipe_target_raises_configuration_error() -> None:
+    """Verify piping into unsupported objects raises `PipelineConfigurationError`."""
     src = MemorySource([1])
     with pytest.raises(PipelineConfigurationError):
         _ = src | "not_a_stage_or_sink"
@@ -121,6 +134,7 @@ def test_invalid_pipe_target_raises_configuration_error() -> None:
 
 
 def test_cli_help_runs_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify CLI entry point prints usage and returns exit code 0 when invoked with no command."""
     exit_code = cli_main([])
     captured = capsys.readouterr()
     assert exit_code == 0
