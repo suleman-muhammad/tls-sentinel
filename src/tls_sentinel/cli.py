@@ -7,6 +7,7 @@ from tls_sentinel import __version__
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Construct the top-level CLI argument parser and subcommand registry."""
     parser = argparse.ArgumentParser(
         prog="tls-sentinel",
         description="Zero-decryption TLS telemetry, anomaly detection, and tamper-evident audit logging.",
@@ -21,6 +22,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """Parse CLI arguments and dispatch the requested subcommand."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if args.command is None:
