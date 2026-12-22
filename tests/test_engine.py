@@ -4,10 +4,10 @@ from collections.abc import Iterable
 
 import pytest
 
+from tests.helpers import ListSink, MemorySource
 from tls_sentinel.cli import main as cli_main
 from tls_sentinel.engine import Pipeline, Stage, StageChain
 from tls_sentinel.exceptions import PipelineConfigurationError
-from tests.helpers import ListSink, MemorySource
 
 
 class DoubleOddStage(Stage[int, int]):
