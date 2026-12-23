@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import struct
 from collections.abc import Iterable, Iterator, Sequence
 from typing import Generic, TypeVar
@@ -148,3 +149,132 @@ def build_pcapng_spb(
     wire_len = len(data) if orig_len is None else orig_len
     body = struct.pack(f"{endian}I", wire_len) + _pad4_bytes(data)
     return build_pcapng_block(0x00000003, body, endian=endian)
+
+
+def build_ethernet_header(
+    *,
+    ethertype: int = 0x0800,
+    vlan_tags: Sequence[tuple[int, int]] = (),
+) -> bytes:
+    """Build an Ethernet II header with zero or more `(vlan_ethertype, tci)` 802.1Q tags."""
+    dst_mac = b"\x00\x11\x22\x33\x44\x55"
+    src_mac = b"\x66\x77\x88\x99\xaa\xbb"
+    if not vlan_tags:
+        return dst_mac + src_mac + struct.pack("!H", ethertype)
+
+    parts = [dst_mac, src_mac]
+    for idx, (tag_type, tci) in enumerate(vlan_tags):
+        parts.append(struct.pack("!HH", tag_type, tci))
+        if idx == len(vlan_tags) - 1:
+            parts.append(struct.pack("!H", ethertype))
+    return b"".join(parts)
+
+
+def build_ipv4_header(
+    *,
+    src_ip: str = "192.168.1.10",
+    dst_ip: str = "93.184.216.34",
+    payload_len: int = 20,
+    protocol: int = 6,
+    options: bytes = b"",
+    flags_frag: int = 0,
+    total_len_override: int | None = None,
+    ihl_words_override: int | None = None,
+    ver_override: int = 4,
+) -> bytes:
+    """Build an IPv4 header supporting custom options, fragmentation offsets, and fault injection."""
+    padded_opts = _pad4_bytes(options)
+    ihl_words = (20 + len(padded_opts)) // 4 if ihl_words_override is None else ihl_words_override
+    ver_ihl = ((ver_override & 0x0F) << 4) | (ihl_words & 0x0F)
+    total_len = (20 + len(padded_opts) + payload_len) if total_len_override is None else total_len_override
+    src_raw = socket.inet_pton(socket.AF_INET, src_ip)
+    dst_raw = socket.inet_pton(socket.AF_INET, dst_ip)
+    fixed = struct.pack(
+        "!BBHHHBBH4s4s",
+        ver_ihl,
+        0,
+        total_len,
+        0x1234,
+        flags_frag,
+        64,
+        protocol,
+        0,
+        src_raw,
+        dst_raw,
+    )
+    return fixed + padded_opts
+
+
+def build_ipv6_header(
+    *,
+    src_ip: str = "2001:db8::1",
+    dst_ip: str = "2001:db8::2",
+    payload_len: int = 20,
+    next_header: int = 6,
+    ver_override: int = 6,
+) -> bytes:
+    """Build a fixed 40-byte IPv6 header."""
+    ver_tc_fl = (ver_override & 0x0F) << 28
+    src_raw = socket.inet_pton(socket.AF_INET6, src_ip)
+    dst_raw = socket.inet_pton(socket.AF_INET6, dst_ip)
+    return struct.pack("!IHBB16s16s", ver_tc_fl, payload_len, next_header, 64, src_raw, dst_raw)
+
+
+def build_tcp_header(
+    *,
+    src_port: int = 51234,
+    dst_port: int = 443,
+    seq_num: int = 1000,
+    ack_num: int = 0,
+    flags: int = 0x02,
+    window: int = 65535,
+    options: bytes = b"",
+    data_off_words_override: int | None = None,
+) -> bytes:
+    """Build a TCP header with optional padded options and fault-injection overrides."""
+    padded_opts = _pad4_bytes(options)
+    words = (20 + len(padded_opts)) // 4 if data_off_words_override is None else data_off_words_override
+    data_off = (words & 0x0F) << 4
+    fixed = struct.pack(
+        "!HHIIBBHHH",
+        src_port,
+        dst_port,
+        seq_num,
+        ack_num,
+        data_off,
+        flags,
+        window,
+        0,
+        0,
+    )
+    return fixed + padded_opts
+
+
+def build_ipv4_tcp_frame(
+    *,
+    src_ip: str = "10.0.0.2",
+    dst_ip: str = "1.1.1.1",
+    src_port: int = 50000,
+    dst_port: int = 443,
+    seq_num: int = 1,
+    ack_num: int = 0,
+    flags: int = 0x18,
+    payload: bytes = b"",
+    eth_trailer_pad: bytes = b"",
+    vlan_tags: Sequence[tuple[int, int]] = (),
+) -> bytes:
+    """Assemble a complete Ethernet + IPv4 + TCP + payload frame with optional Ethernet trailer padding."""
+    tcp_hdr = build_tcp_header(
+        src_port=src_port,
+        dst_port=dst_port,
+        seq_num=seq_num,
+        ack_num=ack_num,
+        flags=flags,
+    )
+    ip_hdr = build_ipv4_header(
+        src_ip=src_ip,
+        dst_ip=dst_ip,
+        payload_len=len(tcp_hdr) + len(payload),
+    )
+    eth_hdr = build_ethernet_header(ethertype=0x0800, vlan_tags=vlan_tags)
+    return eth_hdr + ip_hdr + tcp_hdr + payload + eth_trailer_pad
