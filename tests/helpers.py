@@ -278,3 +278,117 @@ def build_ipv4_tcp_frame(
     )
     eth_hdr = build_ethernet_header(ethertype=0x0800, vlan_tags=vlan_tags)
     return eth_hdr + ip_hdr + tcp_hdr + payload + eth_trailer_pad
+
+
+def build_tls_ext(ext_type: int, ext_data: bytes) -> bytes:
+    """Encode a single 4-byte-header TLS TLV extension."""
+    return struct.pack("!HH", ext_type, len(ext_data)) + ext_data
+
+
+def build_sni_ext(hostname: str) -> bytes:
+    """Build a TLS Server Name Indication (`0x0000`) extension for a DNS hostname."""
+    raw = hostname.encode("utf-8")
+    entry = struct.pack("!BH", 0x00, len(raw)) + raw
+    return build_tls_ext(0x0000, struct.pack("!H", len(entry)) + entry)
+
+
+def build_u16_list_ext(ext_type: int, values: Sequence[int]) -> bytes:
+    """Build a TLS extension containing a 2-byte byte-length prefix and 2-byte items."""
+    body = struct.pack(f"!{len(values)}H", *values) if values else b""
+    return build_tls_ext(ext_type, struct.pack("!H", len(body)) + body)
+
+
+def build_ec_point_formats_ext(formats: Sequence[int]) -> bytes:
+    """Build a TLS `ec_point_formats` (`0x000B`) extension with a 1-byte length prefix."""
+    raw = bytes(formats)
+    return build_tls_ext(0x000B, bytes([len(raw)]) + raw)
+
+
+def build_alpn_ext(protocols: Sequence[bytes]) -> bytes:
+    """Build a TLS ALPN (`0x0010`) extension from raw protocol byte strings."""
+    entries = b"".join(bytes([len(p)]) + p for p in protocols)
+    return build_tls_ext(0x0010, struct.pack("!H", len(entries)) + entries)
+
+
+def build_client_supported_versions_ext(versions: Sequence[int]) -> bytes:
+    """Build a ClientHello `supported_versions` (`0x002B`) extension (1-byte list length)."""
+    packed = struct.pack(f"!{len(versions)}H", *versions)
+    return build_tls_ext(0x002B, bytes([len(packed)]) + packed)
+
+
+def build_server_supported_version_ext(version: int) -> bytes:
+    """Build a ServerHello `supported_versions` (`0x002B`) extension (bare 2-byte value)."""
+    return build_tls_ext(0x002B, struct.pack("!H", version))
+
+
+def wrap_tls_handshake(
+    msg_type: int,
+    body: bytes,
+    *,
+    record_chunk_size: int | None = None,
+    legacy_ver: int = 0x0301,
+) -> bytes:
+    """Wrap a handshake body in a 4-byte handshake header and one or more `0x16` TLS records."""
+    msg_len = len(body)
+    hs_msg = bytes([msg_type, (msg_len >> 16) & 0xFF, (msg_len >> 8) & 0xFF, msg_len & 0xFF]) + body
+
+    step = len(hs_msg) if record_chunk_size is None else record_chunk_size
+    if step <= 0:
+        raise ValueError("record_chunk_size must be positive.")
+
+    records: list[bytes] = []
+    for offset in range(0, len(hs_msg), step):
+        chunk = hs_msg[offset : offset + step]
+        records.append(struct.pack("!BHH", 0x16, legacy_ver, len(chunk)) + chunk)
+    return b"".join(records)
+
+
+def build_client_hello_record(
+    *,
+    client_version: int = 0x0303,
+    random_bytes: bytes | None = None,
+    session_id: bytes = b"",
+    ciphers: Sequence[int] = (0x1301, 0x1302, 0x1303),
+    comp_methods: Sequence[int] = (0x00,),
+    extensions_blob: bytes | None = b"",
+    record_chunk_size: int | None = None,
+) -> bytes:
+    """Construct a complete `ClientHello` wrapped in one or more `0x16` TLS records."""
+    rnd = (b"\x11" * 32) if random_bytes is None else random_bytes
+    cs_bytes = struct.pack(f"!{len(ciphers)}H", *ciphers)
+    comp_bytes = bytes(comp_methods)
+
+    parts = [
+        struct.pack("!H", client_version),
+        rnd,
+        bytes([len(session_id)]) + session_id,
+        struct.pack("!H", len(cs_bytes)) + cs_bytes,
+        bytes([len(comp_bytes)]) + comp_bytes,
+    ]
+    if extensions_blob is not None:
+        parts.append(struct.pack("!H", len(extensions_blob)) + extensions_blob)
+
+    return wrap_tls_handshake(0x01, b"".join(parts), record_chunk_size=record_chunk_size)
+
+
+def build_server_hello_record(
+    *,
+    server_version: int = 0x0303,
+    random_bytes: bytes | None = None,
+    session_id: bytes = b"",
+    cipher_suite: int = 0x1301,
+    comp_method: int = 0x00,
+    extensions_blob: bytes | None = b"",
+) -> bytes:
+    """Construct a complete `ServerHello` wrapped in a `0x16` TLS record."""
+    rnd = (b"\x22" * 32) if random_bytes is None else random_bytes
+    parts = [
+        struct.pack("!H", server_version),
+        rnd,
+        bytes([len(session_id)]) + session_id,
+        struct.pack("!HB", cipher_suite, comp_method),
+    ]
+    if extensions_blob is not None:
+        parts.append(struct.pack("!H", len(extensions_blob)) + extensions_blob)
+
+    return wrap_tls_handshake(0x02, b"".join(parts), legacy_ver=0x0303)
