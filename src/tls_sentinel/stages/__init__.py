@@ -1,3 +1,9 @@
+from tls_sentinel.stages.anomaly_score import (
+    AnomalyAlert,
+    AnomalyScoreStage,
+    ScoredFlow,
+    ThresholdFilterStage,
+)
 from tls_sentinel.stages.feature_extract import (
     FeatureExtractStage,
     FeatureValue,
@@ -35,6 +41,8 @@ from tls_sentinel.stages.welford import SummaryStats, WelfordAccumulator
 
 __all__ = [
     "ALL_COLUMNS",
+    "AnomalyAlert",
+    "AnomalyScoreStage",
     "CompletedFlow",
     "DEFAULT_EARLY_PACKET_COUNT",
     "DEFAULT_IDLE_TIMEOUT_SEC",
@@ -55,8 +63,10 @@ __all__ = [
     "NUMERIC_FEATURE_COLUMNS",
     "PACKET_SIZE_FEATURE_COLUMNS",
     "STRING_COLUMN_SET",
+    "ScoredFlow",
     "SummaryStats",
     "TcpDecodeStage",
+    "ThresholdFilterStage",
     "VOLUME_FEATURE_COLUMNS",
     "WELL_KNOWN_TLS_PORTS",
     "WelfordAccumulator",
